@@ -174,7 +174,7 @@ class MonthlyClosingTest {
         money(s.expenses().percentage().setScale(2,RoundingMode.HALF_UP),"23.98");
         money(s.profitMargin().percentage().setScale(2,RoundingMode.HALF_UP),"76.02");
         out(2,WithdrawalKind.RETIRADA,"10000"); money(report().summary().profitMargin().value(),"10801.50");
-        out(2,WithdrawalKind.DESPESA,"10000"); assertThat(report().summary().profitMargin().percentage()).isNegative();
+        out(2,WithdrawalKind.DESPESA,"12000"); assertThat(report().summary().profitMargin().percentage()).isNegative();
     }
     @Test void saoPauloDeliveryMidnightSeparatesMonths() {
         Order before=order(1); before.setDeliveryDate(LocalDateTime.ofInstant(Instant.parse("2026-11-01T02:59:59Z"),MonthlyClosingService.ZONE)); orders.saveAndFlush(before); item(before,ProductType.WATER,"3","2",1);
