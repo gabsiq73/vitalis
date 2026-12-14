@@ -31,6 +31,7 @@ class MonthlyClosingTest {
     @Autowired ClientRepository clients; @Autowired CashMovementRepository movements;
     @Autowired GasSupplierRepository suppliers; @Autowired GasSettlementRepository settlements;
     @Autowired ClientCreditEntryRepository credits;
+    @Autowired AccountPayableRepository accountsPayable;
     @Autowired MockMvc http; @Autowired ObjectMapper json;
     Client client;
 
@@ -61,6 +62,12 @@ class MonthlyClosingTest {
         m.setOccurredAt(LocalDateTime.of(2026,10,day,12,0)); m.setNote("Teste");
         movements.saveAndFlush(m);
     }
+    void paidPurchase(int day, String amount) {
+        AccountPayable account = new AccountPayable(); account.setName("Fornecedor");
+        account.setCategory(AccountPayableCategory.PURCHASE); account.setAmount(new BigDecimal(amount));
+        account.setPurchaseDate(LocalDate.of(2026,10,1)); account.setDueDate(LocalDate.of(2026,10,5));
+        account.setPaidDate(LocalDate.of(2026,10,day)); accountsPayable.saveAndFlush(account);
+    }
     MonthlyClosingDTO report() { return closing.monthly(2026,10); }
     void money(BigDecimal value, String expected) { assertThat(value).isEqualByComparingTo(expected); }
 
@@ -78,9 +85,9 @@ class MonthlyClosingTest {
         item(order(1),ProductType.GAS,"120","110",1);
         out(1,WithdrawalKind.COMPRA,"40"); out(1,WithdrawalKind.DESPESA,"15"); out(1,WithdrawalKind.RETIRADA,"20");
         var r=report(); var d=r.days().getFirst();
-        money(d.waterProfit(),"100"); money(d.gasProfit(),"10"); money(d.purchases(),"40");
-        money(d.expenses(),"15"); money(d.withdrawals(),"20"); money(d.dailyBalance(),"55");
-        money(r.summary().profitMargin().value(),"55");
+        money(d.waterProfit(),"100"); money(d.gasProfit(),"10"); money(d.purchases(),"0");
+        money(d.expenses(),"15"); money(d.withdrawals(),"20"); money(d.dailyBalance(),"95");
+        money(r.summary().profitMargin().value(),"95");
     }
     @Test void dayTwoAccumulates200Plus250AndNewMonthStartsAtZero() {
         item(order(1),ProductType.WATER,"10","6",20);
@@ -95,7 +102,7 @@ class MonthlyClosingTest {
         out(1,WithdrawalKind.RETIRADA,"30"); out(2,WithdrawalKind.COMPRA,"5");
         var r=report(); money(r.days().getFirst().dailyBalance(),"0");
         money(r.days().getFirst().withdrawals(),"30");
-        money(r.days().get(1).accumulatedBalance(),"-5"); money(r.days().get(2).accumulatedBalance(),"5");
+        assertThat(r.days()).hasSize(2); money(r.days().get(1).accumulatedBalance(),"10");
     }
     @Test void receivingAnOldDebtDoesNotCountTheSaleAgain() {
         Order o=order(1); o.setDeliveryDate(LocalDateTime.of(2026,9,1,12,0));
@@ -151,14 +158,22 @@ class MonthlyClosingTest {
         out(2,WithdrawalKind.DESPESA,"5"); money(report().summary().profitMargin().value(),"-5");
         assertThat(report().summary().profitMargin().percentage()).isNull();
     }
+    @Test void paidPurchaseIsCountedOnPaymentDateAndUnpaidPurchaseIsIgnored() {
+        paidPurchase(4, "300");
+        AccountPayable unpaid = new AccountPayable(); unpaid.setName("Pendente");
+        unpaid.setCategory(AccountPayableCategory.PURCHASE); unpaid.setAmount(new BigDecimal("90"));
+        unpaid.setPurchaseDate(LocalDate.of(2026,10,1)); unpaid.setDueDate(LocalDate.of(2026,10,5)); accountsPayable.saveAndFlush(unpaid);
+        var r = report(); assertThat(r.days()).hasSize(1); assertThat(r.days().getFirst().date()).isEqualTo(LocalDate.of(2026,10,4));
+        money(r.totals().purchases(), "300"); money(r.totals().dailyBalance(), "-300");
+    }
     @Test void arithmeticPercentagesAndNegativeMargin() {
         item(order(1),ProductType.WATER,"14209.50","6",1);
         out(1,WithdrawalKind.COMPRA,"6204.10"); out(1,WithdrawalKind.DESPESA,"3408.00");
-        var s=report().summary(); money(s.profitMargin().value(),"4597.40");
-        money(s.purchases().percentage().setScale(2,RoundingMode.HALF_UP),"43.66");
+        var s=report().summary(); money(s.profitMargin().value(),"10801.50");
+        money(s.purchases().value(),"0");
         money(s.expenses().percentage().setScale(2,RoundingMode.HALF_UP),"23.98");
-        money(s.profitMargin().percentage().setScale(2,RoundingMode.HALF_UP),"32.35");
-        out(2,WithdrawalKind.RETIRADA,"10000"); money(report().summary().profitMargin().value(),"4597.40");
+        money(s.profitMargin().percentage().setScale(2,RoundingMode.HALF_UP),"76.02");
+        out(2,WithdrawalKind.RETIRADA,"10000"); money(report().summary().profitMargin().value(),"10801.50");
         out(2,WithdrawalKind.DESPESA,"10000"); assertThat(report().summary().profitMargin().percentage()).isNegative();
     }
     @Test void saoPauloDeliveryMidnightSeparatesMonths() {
@@ -206,9 +221,9 @@ class MonthlyClosingTest {
         out(1,WithdrawalKind.RETIRADA,"20");
         http.perform(get("/reports/closing").param("year","2026").param("month","10"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totals.waterProfit").value(100))
-                .andExpect(jsonPath("$.totals.purchases").value(40)).andExpect(jsonPath("$.totals.dailyBalance").value(60))
+                .andExpect(jsonPath("$.totals.purchases").value(0)).andExpect(jsonPath("$.totals.dailyBalance").value(100))
                 .andExpect(jsonPath("$.totals.withdrawals").value(20))
-                .andExpect(jsonPath("$.totals.accumulatedBalance").value(60));
+                .andExpect(jsonPath("$.totals.accumulatedBalance").value(100));
         var daily=json.readTree(http.perform(get("/reports/performance/daily").param("date","2026-10-01"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         money(daily.get("pixBalance").decimalValue(),"-40"); money(daily.get("cashBalance").decimalValue(),"-20");

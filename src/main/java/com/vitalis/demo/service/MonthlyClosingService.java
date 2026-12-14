@@ -20,6 +20,7 @@ public class MonthlyClosingService {
     public static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
     private final OrderRepository orders;
     private final CashMovementRepository movements;
+    private final AccountPayableRepository accountsPayable;
 
     @Transactional(readOnly = true)
     public MonthlyClosingDTO monthly(int year, int month) {
@@ -34,11 +35,16 @@ public class MonthlyClosingService {
         }
         for (CashMovement movement : movements.findByOccurredAtBetweenOrderByOccurredAtDesc(start, end.minusNanos(1))) {
             if (movement.getType() != CashMovementType.WITHDRAWAL) continue;
+            if (movement.getWithdrawalKind() == WithdrawalKind.COMPRA) continue;
             Values day = days.computeIfAbsent(movement.getOccurredAt().toLocalDate(), ignored -> new Values());
             ClosingFraction amount = of(movement.getAmount());
-            if (movement.getWithdrawalKind() == WithdrawalKind.COMPRA) day.purchases = day.purchases.add(amount);
-            else if (movement.getWithdrawalKind() == WithdrawalKind.DESPESA) day.expenses = day.expenses.add(amount);
+            if (movement.getWithdrawalKind() == WithdrawalKind.DESPESA) day.expenses = day.expenses.add(amount);
             else day.withdrawals = day.withdrawals.add(amount);
+        }
+        for (AccountPayable account : accountsPayable.findByCategoryAndPaidDateBetween(
+                AccountPayableCategory.PURCHASE, period.atDay(1), period.atEndOfMonth())) {
+            Values day = days.computeIfAbsent(account.getPaidDate(), ignored -> new Values());
+            day.purchases = day.purchases.add(of(account.getAmount()));
         }
         Values total = new Values(); ClosingFraction accumulated = ZERO;
         List<MonthlyClosingDTO.Day> rows = new ArrayList<>();
